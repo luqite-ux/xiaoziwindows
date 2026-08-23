@@ -1,9 +1,9 @@
 "use client"
 
-import { useActionState, useRef, useState } from "react"
-import { useFormStatus } from "react-dom"
+import { useRef, useState } from "react"
 import { CheckCircle2, Upload, X, Send, AlertCircle } from "lucide-react"
-import { submitRfq, type RfqState } from "@/app/contact/actions"
+import { submitInquiry } from "@/lib/submit-inquiry"
+import { InquiryCaptchaField } from "@/components/inquiry-captcha-field"
 import { categories as staticCategories, type Category } from "@/lib/products"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -12,34 +12,67 @@ import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 
 const initialState: RfqState = { status: "idle", message: "" }
-
-function SubmitButton() {
-  const { pending } = useFormStatus()
-  return (
-    <Button
-      type="submit"
-      size="lg"
-      disabled={pending}
-      className="w-full bg-accent text-accent-foreground hover:bg-accent/90 sm:w-auto"
-    >
-      {pending ? (
-        "Sending..."
-      ) : (
-        <>
-          Send Enquiry
-          <Send className="ml-1 h-4 w-4" />
-        </>
-      )}
-    </Button>
-  )
-}
+type RfqState = { status: "idle" | "success" | "error"; message: string; errors?: Record<string, string> }
+const MAX_FILE_BYTES = 10 * 1024 * 1024
 
 export function RfqForm({ categories }: { categories?: Category[] } = {}) {
   const cats = categories && categories.length > 0 ? categories : staticCategories
-  const [state, formAction] = useActionState(submitRfq, initialState)
+  const [state, setState] = useState<RfqState>(initialState)
   const [fileName, setFileName] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setIsSubmitting(true)
+    const formData = new FormData(event.currentTarget)
+    const name = String(formData.get("name") ?? "").trim()
+    const email = String(formData.get("email") ?? "").trim()
+    const phone = String(formData.get("phone") ?? "").trim()
+    const company = String(formData.get("company") ?? "").trim()
+    const category = String(formData.get("category") ?? "").trim()
+    const quantity = String(formData.get("quantity") ?? "").trim()
+    const message = String(formData.get("message") ?? "").trim()
+    const drawing = formData.get("drawing") as File | null
+    const errors: Record<string, string> = {}
+    if (name.length < 2) errors.name = "Please enter your name."
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = "Please enter a valid email address."
+    if (message.length < 10) errors.message = "Please tell us a little more about your project (10+ characters)."
+    if (drawing && drawing.size > MAX_FILE_BYTES) errors.drawing = "File is too large. Maximum size is 10MB."
+    if (Object.keys(errors).length > 0) {
+      setState({ status: "error", message: "Please correct the highlighted fields.", errors })
+      setIsSubmitting(false)
+      return
+    }
+    const drawingNote = drawing && drawing.size > 0
+      ? `\n\n[Attached drawing: ${drawing.name} (${(drawing.size / 1024).toFixed(1)} KB) — please reply to this email to receive the file directly.]`
+      : ""
+    const bodyLines = [
+      company ? `Company: ${company}` : "",
+      phone ? `Phone: ${phone}` : "",
+      category ? `Interested in: ${category}` : "",
+      quantity ? `Quantity: ${quantity}` : "",
+      "",
+      message,
+    ].filter((line, index) => Boolean(line) || index === 4)
+    const result = await submitInquiry({
+      name, email, phone: phone || undefined, company: company || undefined,
+      subject: category ? `RFQ: ${category}` : "RFQ",
+      message: bodyLines.join("\n") + drawingNote,
+      captchaScope: formData.get("captchaScope") as string,
+      captchaToken: formData.get("captchaToken") as string,
+      captchaAnswer: formData.get("captchaAnswer") as string,
+    })
+    setIsSubmitting(false)
+    if (!result.ok) {
+      setState({ status: "error", message: result.error || "Sorry, we couldn't submit your enquiry. Please try again or email us directly." })
+      setCaptchaRefreshKey((value) => value + 1)
+      return
+    }
+    setState({ status: "success", message: "Thank you! Your enquiry has been received. Our team will reply within one business day." })
+  }
 
   if (state.status === "success") {
     return (
@@ -58,7 +91,7 @@ export function RfqForm({ categories }: { categories?: Category[] } = {}) {
   return (
     <form
       ref={formRef}
-      action={formAction}
+      onSubmit={handleSubmit}
       className="rounded-2xl border border-border bg-card p-6 sm:p-8"
     >
       <h2 className="font-display text-2xl font-bold text-foreground">Request a quote</h2>
@@ -156,7 +189,15 @@ export function RfqForm({ categories }: { categories?: Category[] } = {}) {
       )}
 
       <div className="mt-6">
-        <SubmitButton />
+        <InquiryCaptchaField refreshKey={captchaRefreshKey} className="mb-5" />
+        <Button
+          type="submit"
+          size="lg"
+          disabled={isSubmitting}
+          className="w-full bg-accent text-accent-foreground hover:bg-accent/90 sm:w-auto"
+        >
+          {isSubmitting ? "Sending..." : <>Send Enquiry<Send className="ml-1 h-4 w-4" /></>}
+        </Button>
       </div>
     </form>
   )
