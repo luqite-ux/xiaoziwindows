@@ -84,6 +84,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <main className="min-h-screen">{children}</main>
         <SiteFooter categories={categories} />
         <Analytics />
+        {process.env.NODE_ENV === 'production' && process.env.NEXT_PUBLIC_TENANT_ID && (
+          <script
+            async
+            src={`https://admin.globle-trade.com/api/public/analytics.js?tenantId=${encodeURIComponent(process.env.NEXT_PUBLIC_TENANT_ID)}`}
+          />
+        )}
       </body>
     </html>
   )
